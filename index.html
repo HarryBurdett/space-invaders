@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Space Invaders</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background-color: #000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: 'Courier New', monospace;
+            overflow: hidden;
+        }
+
+        .game-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .header {
+            display: flex;
+            justify-content: space-between;
+            width: 800px;
+            padding: 10px 20px;
+            color: #0f0;
+            font-size: 20px;
+        }
+
+        canvas {
+            border: 2px solid #0f0;
+            background-color: #000;
+        }
+
+        .controls {
+            color: #0f0;
+            margin-top: 20px;
+            text-align: center;
+            font-size: 14px;
+        }
+
+        .game-over-screen, .start-screen {
+            position: absolute;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            color: #0f0;
+            text-align: center;
+        }
+
+        .game-over-screen h1, .start-screen h1 {
+            font-size: 48px;
+            margin-bottom: 20px;
+            text-shadow: 0 0 10px #0f0;
+        }
+
+        .game-over-screen p, .start-screen p {
+            font-size: 24px;
+            margin-bottom: 10px;
+        }
+
+        .btn {
+            margin-top: 20px;
+            padding: 15px 30px;
+            font-size: 20px;
+            background-color: transparent;
+            color: #0f0;
+            border: 2px solid #0f0;
+            cursor: pointer;
+            font-family: 'Courier New', monospace;
+            transition: all 0.3s;
+        }
+
+        .btn:hover {
+            background-color: #0f0;
+            color: #000;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+    </style>
+</head>
+<body>
+    <div class="game-container">
+        <div class="header">
+            <span>SCORE: <span id="score">0</span></span>
+            <span>HIGH SCORE: <span id="high-score">0</span></span>
+            <span>LIVES: <span id="lives">3</span></span>
+        </div>
+        <canvas id="gameCanvas" width="800" height="600"></canvas>
+        <div class="controls">
+            <p>ARROW KEYS or A/D to move | SPACE to shoot | P to pause</p>
+        </div>
+    </div>
+
+    <div class="start-screen" id="startScreen">
+        <h1>SPACE INVADERS</h1>
+        <p>Defend Earth from the alien invasion!</p>
+        <button class="btn" id="startBtn">START GAME</button>
+    </div>
+
+    <div class="game-over-screen hidden" id="gameOverScreen">
+        <h1>GAME OVER</h1>
+        <p>Final Score: <span id="finalScore">0</span></p>
+        <button class="btn" id="restartBtn">PLAY AGAIN</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // Game state
+        let gameRunning = false;
+        let gamePaused = false;
+        let score = 0;
+        let highScore = localStorage.getItem('spaceInvadersHighScore') || 0;
+        let lives = 3;
+        let level = 1;
+
+        // Display high score
+        document.getElementById('high-score').textContent = highScore;
+
+        // Player
+        const player = {
+            x: canvas.width / 2 - 25,
+            y: canvas.height - 60,
+            width: 50,
+            height: 30,
+            speed: 7,
+            color: '#0f0'
+        };
+
+        // Bullets
+        let playerBullets = [];
+        let enemyBullets = [];
+        const bulletSpeed = 8;
+        const enemyBulletSpeed = 4;
+        let canShoot = true;
+        let shootCooldown = 250;
+
+        // Enemies
+        let enemies = [];
+        const enemyRows = 5;
+        const enemyCols = 11;
+        const enemyWidth = 40;
+        const enemyHeight = 30;
+        const enemyPadding = 10;
+        let enemyDirection = 1;
+        let enemySpeed = 1;
+        let enemyDropAmount = 20;
+
+        // Barriers
+        let barriers = [];
+
+        // Input
+        const keys = {
+            left: false,
+            right: false,
+            space: false
+        };
+
+        // Enemy types with different point values
+        const enemyTypes = [
+            { color: '#ff0000', points: 30 },  // Top row - red
+            { color: '#ff8800', points: 20 },  // Second row - orange
+            { color: '#ff8800', points: 20 },  // Third row - orange
+            { color: '#00ff00', points: 10 },  // Fourth row - green
+            { color: '#00ff00', points: 10 }   // Fifth row - green
+        ];
+
+        // UFO (bonus)
+        let ufo = null;
+        let ufoTimer = 0;
+        const ufoInterval = 15000; // 15 seconds
+
+        function createEnemies() {
+            enemies = [];
+            const startX = (canvas.width - (enemyCols * (enemyWidth + enemyPadding))) / 2;
+            const startY = 60;
+
+            for (let row = 0; row < enemyRows; row++) {
+                for (let col = 0; col < enemyCols; col++) {
+                    enemies.push({
+                        x: startX + col * (enemyWidth + enemyPadding),
+                        y: startY + row * (enemyHeight + enemyPadding),
+                        width: enemyWidth,
+                        height: enemyHeight,
+                        type: row,
+                        color: enemyTypes[row].color,
+                        points: enemyTypes[row].points,
+                        alive: true
+                    });
+                }
+            }
+        }
+
+        function createBarriers() {
+            barriers = [];
+            const barrierWidth = 80;
+            const barrierHeight = 60;
+            const barrierCount = 4;
+            const spacing = canvas.width / (barrierCount + 1);
+
+            for (let i = 0; i < barrierCount; i++) {
+                const barrierX = spacing * (i + 1) - barrierWidth / 2;
+                const barrierY = canvas.height - 150;
+
+                // Create barrier from small blocks
+                for (let row = 0; row < 4; row++) {
+                    for (let col = 0; col < 6; col++) {
+                        // Skip corners to create arch shape
+                        if (row === 3 && (col === 2 || col === 3)) continue;
+                        if (row === 2 && (col === 2 || col === 3)) continue;
+
+                        barriers.push({
+                            x: barrierX + col * 14,
+                            y: barrierY + row * 15,
+                            width: 12,
+                            height: 13,
+                            health: 3
+                        });
+                    }
+                }
+            }
+        }
+
+        function drawPlayer() {
+            ctx.fillStyle = player.color;
+            // Draw ship body
+            ctx.beginPath();
+            ctx.moveTo(player.x + player.width / 2, player.y);
+            ctx.lineTo(player.x + player.width, player.y + player.height);
+            ctx.lineTo(player.x, player.y + player.height);
+            ctx.closePath();
+            ctx.fill();
+
+            // Draw cannon
+            ctx.fillRect(player.x + player.width / 2 - 3, player.y - 10, 6, 15);
+        }
+
+        function drawEnemies() {
+            enemies.forEach(enemy => {
+                if (!enemy.alive) return;
+
+                ctx.fillStyle = enemy.color;
+
+                // Draw alien shape based on type
+                const x = enemy.x;
+                const y = enemy.y;
+                const w = enemy.width;
+                const h = enemy.height;
+
+                if (enemy.type === 0) {
+                    // Top row - squid shape
+                    ctx.fillRect(x + w * 0.3, y, w * 0.4, h * 0.3);
+                    ctx.fillRect(x + w * 0.1, y + h * 0.3, w * 0.8, h * 0.4);
+                    ctx.fillRect(x, y + h * 0.5, w * 0.2, h * 0.3);
+                    ctx.fillRect(x + w * 0.8, y + h * 0.5, w * 0.2, h * 0.3);
+                    ctx.fillRect(x + w * 0.2, y + h * 0.7, w * 0.2, h * 0.3);
+                    ctx.fillRect(x + w * 0.6, y + h * 0.7, w * 0.2, h * 0.3);
+                } else if (enemy.type === 1 || enemy.type === 2) {
+                    // Middle rows - crab shape
+                    ctx.fillRect(x + w * 0.2, y, w * 0.6, h * 0.4);
+                    ctx.fillRect(x, y + h * 0.2, w, h * 0.4);
+                    ctx.fillRect(x + w * 0.1, y + h * 0.6, w * 0.3, h * 0.4);
+                    ctx.fillRect(x + w * 0.6, y + h * 0.6, w * 0.3, h * 0.4);
+                } else {
+                    // Bottom rows - octopus shape
+                    ctx.fillRect(x + w * 0.3, y, w * 0.4, h * 0.3);
+                    ctx.fillRect(x + w * 0.1, y + h * 0.2, w * 0.8, h * 0.5);
+                    ctx.fillRect(x, y + h * 0.5, w * 0.25, h * 0.5);
+                    ctx.fillRect(x + w * 0.35, y + h * 0.6, w * 0.3, h * 0.4);
+                    ctx.fillRect(x + w * 0.75, y + h * 0.5, w * 0.25, h * 0.5);
+                }
+            });
+        }
+
+        function drawBullets() {
+            ctx.fillStyle = '#fff';
+            playerBullets.forEach(bullet => {
+                ctx.fillRect(bullet.x, bullet.y, 4, 15);
+            });
+
+            ctx.fillStyle = '#ff0';
+            enemyBullets.forEach(bullet => {
+                ctx.fillRect(bullet.x, bullet.y, 4, 15);
+            });
+        }
+
+        function drawBarriers() {
+            barriers.forEach(block => {
+                const alpha = block.health / 3;
+                ctx.fillStyle = `rgba(0, 255, 0, ${alpha})`;
+                ctx.fillRect(block.x, block.y, block.width, block.height);
+            });
+        }
+
+        function drawUFO() {
+            if (!ufo) return;
+
+            ctx.fillStyle = '#f0f';
+            ctx.beginPath();
+            ctx.ellipse(ufo.x + 30, ufo.y + 15, 30, 15, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#fff';
+            ctx.beginPath();
+            ctx.ellipse(ufo.x + 30, ufo.y + 10, 15, 8, 0, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        function updatePlayer() {
+            if (keys.left && player.x > 0) {
+                player.x -= player.speed;
+            }
+            if (keys.right && player.x < canvas.width - player.width) {
+                player.x += player.speed;
+            }
+        }
+
+        function updateBullets() {
+            // Player bullets
+            playerBullets = playerBullets.filter(bullet => {
+                bullet.y -= bulletSpeed;
+                return bullet.y > -20;
+            });
+
+            // Enemy bullets
+            enemyBullets = enemyBullets.filter(bullet => {
+                bullet.y += enemyBulletSpeed;
+                return bullet.y < canvas.height + 20;
+            });
+        }
+
+        function updateEnemies() {
+            let hitEdge = false;
+            let lowestY = 0;
+
+            enemies.forEach(enemy => {
+                if (!enemy.alive) return;
+
+                enemy.x += enemySpeed * enemyDirection;
+
+                if (enemy.x <= 0 || enemy.x + enemy.width >= canvas.width) {
+                    hitEdge = true;
+                }
+
+                if (enemy.y + enemy.height > lowestY) {
+                    lowestY = enemy.y + enemy.height;
+                }
+            });
+
+            if (hitEdge) {
+                enemyDirection *= -1;
+                enemies.forEach(enemy => {
+                    if (enemy.alive) {
+                        enemy.y += enemyDropAmount;
+                    }
+                });
+            }
+
+            // Check if enemies reached player
+            if (lowestY >= player.y - 20) {
+                gameOver();
+            }
+
+            // Random enemy shooting
+            const aliveEnemies = enemies.filter(e => e.alive);
+            if (aliveEnemies.length > 0 && Math.random() < 0.02) {
+                const shooter = aliveEnemies[Math.floor(Math.random() * aliveEnemies.length)];
+                enemyBullets.push({
+                    x: shooter.x + shooter.width / 2 - 2,
+                    y: shooter.y + shooter.height
+                });
+            }
+        }
+
+        function updateUFO(deltaTime) {
+            ufoTimer += deltaTime;
+
+            if (!ufo && ufoTimer >= ufoInterval) {
+                ufo = {
+                    x: -60,
+                    y: 30,
+                    width: 60,
+                    height: 30,
+                    speed: 3,
+                    points: Math.floor(Math.random() * 3 + 1) * 100
+                };
+                ufoTimer = 0;
+            }
+
+            if (ufo) {
+                ufo.x += ufo.speed;
+                if (ufo.x > canvas.width + 60) {
+                    ufo = null;
+                }
+            }
+        }
+
+        function checkCollisions() {
+            // Player bullets vs enemies
+            playerBullets.forEach((bullet, bulletIndex) => {
+                enemies.forEach(enemy => {
+                    if (!enemy.alive) return;
+
+                    if (bullet.x < enemy.x + enemy.width &&
+                        bullet.x + 4 > enemy.x &&
+                        bullet.y < enemy.y + enemy.height &&
+                        bullet.y + 15 > enemy.y) {
+                        enemy.alive = false;
+                        playerBullets.splice(bulletIndex, 1);
+                        score += enemy.points;
+                        updateScore();
+
+                        // Speed up remaining enemies
+                        const aliveCount = enemies.filter(e => e.alive).length;
+                        if (aliveCount > 0) {
+                            enemySpeed = 1 + (55 - aliveCount) * 0.05 + (level - 1) * 0.3;
+                        }
+
+                        // Check for level complete
+                        if (aliveCount === 0) {
+                            nextLevel();
+                        }
+                    }
+                });
+
+                // Player bullets vs UFO
+                if (ufo && bullet.x < ufo.x + ufo.width &&
+                    bullet.x + 4 > ufo.x &&
+                    bullet.y < ufo.y + ufo.height &&
+                    bullet.y + 15 > ufo.y) {
+                    score += ufo.points;
+                    updateScore();
+                    playerBullets.splice(bulletIndex, 1);
+                    ufo = null;
+                }
+
+                // Player bullets vs barriers
+                barriers.forEach((block, blockIndex) => {
+                    if (bullet.x < block.x + block.width &&
+                        bullet.x + 4 > block.x &&
+                        bullet.y < block.y + block.height &&
+                        bullet.y + 15 > block.y) {
+                        block.health--;
+                        playerBullets.splice(bulletIndex, 1);
+                        if (block.health <= 0) {
+                            barriers.splice(blockIndex, 1);
+                        }
+                    }
+                });
+            });
+
+            // Enemy bullets vs player
+            enemyBullets.forEach((bullet, bulletIndex) => {
+                if (bullet.x < player.x + player.width &&
+                    bullet.x + 4 > player.x &&
+                    bullet.y < player.y + player.height &&
+                    bullet.y + 15 > player.y) {
+                    enemyBullets.splice(bulletIndex, 1);
+                    lives--;
+                    document.getElementById('lives').textContent = lives;
+
+                    if (lives <= 0) {
+                        gameOver();
+                    } else {
+                        // Reset player position
+                        player.x = canvas.width / 2 - 25;
+                    }
+                }
+
+                // Enemy bullets vs barriers
+                barriers.forEach((block, blockIndex) => {
+                    if (bullet.x < block.x + block.width &&
+                        bullet.x + 4 > block.x &&
+                        bullet.y < block.y + block.height &&
+                        bullet.y + 15 > block.y) {
+                        block.health--;
+                        enemyBullets.splice(bulletIndex, 1);
+                        if (block.health <= 0) {
+                            barriers.splice(blockIndex, 1);
+                        }
+                    }
+                });
+            });
+        }
+
+        function shoot() {
+            if (!canShoot || !gameRunning || gamePaused) return;
+
+            playerBullets.push({
+                x: player.x + player.width / 2 - 2,
+                y: player.y - 10
+            });
+
+            canShoot = false;
+            setTimeout(() => {
+                canShoot = true;
+            }, shootCooldown);
+        }
+
+        function updateScore() {
+            document.getElementById('score').textContent = score;
+            if (score > highScore) {
+                highScore = score;
+                localStorage.setItem('spaceInvadersHighScore', highScore);
+                document.getElementById('high-score').textContent = highScore;
+            }
+        }
+
+        function nextLevel() {
+            level++;
+            enemyDirection = 1;
+            enemySpeed = 1 + (level - 1) * 0.3;
+            createEnemies();
+            playerBullets = [];
+            enemyBullets = [];
+        }
+
+        function gameOver() {
+            gameRunning = false;
+            document.getElementById('finalScore').textContent = score;
+            document.getElementById('gameOverScreen').classList.remove('hidden');
+        }
+
+        function startGame() {
+            score = 0;
+            lives = 3;
+            level = 1;
+            enemyDirection = 1;
+            enemySpeed = 1;
+            player.x = canvas.width / 2 - 25;
+            playerBullets = [];
+            enemyBullets = [];
+            ufo = null;
+            ufoTimer = 0;
+
+            updateScore();
+            document.getElementById('lives').textContent = lives;
+
+            createEnemies();
+            createBarriers();
+
+            document.getElementById('startScreen').classList.add('hidden');
+            document.getElementById('gameOverScreen').classList.add('hidden');
+
+            gameRunning = true;
+            gamePaused = false;
+            requestAnimationFrame(gameLoop);
+        }
+
+        let lastTime = 0;
+
+        function gameLoop(timestamp) {
+            if (!gameRunning) return;
+
+            const deltaTime = timestamp - lastTime;
+            lastTime = timestamp;
+
+            if (!gamePaused) {
+                // Clear canvas
+                ctx.fillStyle = '#000';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                // Update
+                updatePlayer();
+                updateBullets();
+                updateEnemies();
+                updateUFO(deltaTime);
+                checkCollisions();
+
+                // Draw
+                drawBarriers();
+                drawEnemies();
+                drawPlayer();
+                drawBullets();
+                drawUFO();
+
+                // Draw level indicator
+                ctx.fillStyle = '#0f0';
+                ctx.font = '16px Courier New';
+                ctx.fillText(`LEVEL ${level}`, canvas.width / 2 - 30, 30);
+            } else {
+                // Draw pause screen
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = '#0f0';
+                ctx.font = '48px Courier New';
+                ctx.fillText('PAUSED', canvas.width / 2 - 80, canvas.height / 2);
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Event listeners
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+                keys.left = true;
+            }
+            if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+                keys.right = true;
+            }
+            if (e.key === ' ') {
+                e.preventDefault();
+                shoot();
+            }
+            if (e.key === 'p' || e.key === 'P') {
+                if (gameRunning) {
+                    gamePaused = !gamePaused;
+                }
+            }
+        });
+
+        document.addEventListener('keyup', (e) => {
+            if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+                keys.left = false;
+            }
+            if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+                keys.right = false;
+            }
+        });
+
+        document.getElementById('startBtn').addEventListener('click', startGame);
+        document.getElementById('restartBtn').addEventListener('click', startGame);
+
+        // Allow space to start game from start screen
+        document.addEventListener('keydown', (e) => {
+            if (e.key === ' ' && !gameRunning) {
+                e.preventDefault();
+                startGame();
+            }
+        });
+    </script>
+</body>
+</html>
